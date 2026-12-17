@@ -1,0 +1,48 @@
+name: Test cPanel connection
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cpanel-test.yml'
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify cPanel API (read-only)
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_USERNAME: ${{ secrets.CPANEL_USERNAME }}
+          CPANEL_API_TOKEN: ${{ secrets.CPANEL_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, urllib.parse, sys
+          missing = [k for k in ('CPANEL_HOST','CPANEL_USERNAME','CPANEL_API_TOKEN') if not os.environ.get(k)]
+          if missing:
+              sys.exit("Missing repository secret(s): " + ", ".join(missing))
+          host = os.environ['CPANEL_HOST'].strip().rstrip('/')
+          parts = urllib.parse.urlsplit(host)
+          if parts.scheme != 'https' or parts.hostname not in ('jireh-tech.my','cpanel.jireh-tech.my') or parts.username or parts.password or parts.query or parts.fragment or parts.path:
+              sys.exit("Host must be an approved HTTPS Jireh-Tech cPanel origin.")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          req = urllib.request.Request(host + '/execute/DomainInfo/list_domains', headers={'Authorization':'cpanel '+os.environ['CPANEL_USERNAME']+':'+os.environ['CPANEL_API_TOKEN'], 'Accept':'application/json'})
+          try:
+              with opener.open(req, timeout=25) as response:
+                  result = json.load(response).get('result', {})
+          except urllib.error.HTTPError as ex:
+              sys.exit("cPanel returned HTTP " + str(ex.code))
+          except (OSError, ValueError):
+              sys.exit("Connection or JSON response failed. Verify the cPanel API endpoint and TLS.")
+          if result.get('status') != 1:
+              sys.exit("cPanel returned unsuccessful API status.")
+          data = result.get('data') or {}
+          subdomains = data.get('sub_domains') or []
+          print("PASS: authenticated read-only API call.")
+          print("Main domain matches: " + str(data.get('main_domain') == 'jireh-tech.my'))
+          print("Matrimonial subdomain exists: " + str('matrimonial.jireh-tech.my' in subdomains))
+          PY

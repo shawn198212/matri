@@ -33,13 +33,21 @@ jobs:
           req = urllib.request.Request(host + '/execute/DomainInfo/list_domains', headers={'Authorization':'cpanel '+os.environ['CPANEL_USERNAME']+':'+os.environ['CPANEL_API_TOKEN'], 'Accept':'application/json'})
           try:
               with opener.open(req, timeout=25) as response:
-                  result = json.load(response).get('result', {})
+                  payload = json.load(response)
+                  result = payload.get('result', payload)
           except urllib.error.HTTPError as ex:
               sys.exit("cPanel returned HTTP " + str(ex.code))
           except (OSError, ValueError):
               sys.exit("Connection or JSON response failed. Verify the cPanel API endpoint and TLS.")
-          if result.get('status') != 1:
-              sys.exit("cPanel returned unsuccessful API status.")
+          if str(result.get('status')) not in ('1', 'True'):
+              details = str(result.get('errors') or payload.get('errors') or payload.get('error') or '').lower()
+              if any(s in details for s in ('authentication', 'unauthorized', 'invalid token', 'access denied', 'permission denied', 'login')):
+                  print('Diagnostic: authentication or permission error.')
+              elif any(s in details for s in ('unknown', 'not found', 'does not exist', 'not available', 'disabled')):
+                  print('Diagnostic: API function unavailable or disabled.')
+              else:
+                  print('Diagnostic: unexplained API response; result status present: ' + str('status' in result))
+              sys.exit('API returned unsuccessful status; no credentials or raw response logged.')
           data = result.get('data') or {}
           subdomains = data.get('sub_domains') or []
           print("PASS: authenticated read-only API call.")
